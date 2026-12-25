@@ -105,11 +105,13 @@ class VoiceCommandsOnDeviceTest {
         assertTrue(say("skip ahead") is VoiceStatus.Success)
     }
 
-    @Test fun playerWithoutSearchGetsAClearMessage() {
+    @Test fun playerWithoutSearchHandsTheSongToAnInstalledMusicApp() {
         newPlayer(search = false)
         val status = say("play Kesariya")
-        // No Spotify/YouTube Music on the emulator and the player can't search.
-        assertTrue("$status", status is VoiceStatus.Error)
+        // The emulator image ships YouTube Music, which accepts the request but isn't
+        // signed in, so it can't confirm. With no music app at all this is an Error.
+        assertTrue("$status", status is VoiceStatus.Unconfirmed || status is VoiceStatus.Error)
+        assertTrue("fake player shouldn't be asked to search: ${player.events}", player.events.none { it.startsWith("search") })
     }
 
     @Test fun volume() {

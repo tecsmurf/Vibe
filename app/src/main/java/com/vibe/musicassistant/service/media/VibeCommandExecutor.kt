@@ -137,11 +137,18 @@ class VibeCommandExecutor(
             controller.transportControls.seekTo(0)
             awaitChange(REWIND_WAIT_MS) { it.positionMs < RESTART_THRESHOLD_MS }
         }
+        val rewound = position > RESTART_THRESHOLD_MS && canSeek
         send(controller, PlaybackState.ACTION_SKIP_TO_PREVIOUS, KeyEvent.KEYCODE_MEDIA_PREVIOUS, previous)
-        var changed = awaitChange { it.trackKey != before.trackKey }
+        // Either the track changes, or (if the player only restarted the song) the position
+        // jumps back to the start. React to a restart at once: waiting longer would let the
+        // song play past the player's own "restart" threshold again.
+        val first = awaitChange {
+            it.trackKey != before.trackKey ||
+                (!rewound && position > RESTART_THRESHOLD_MS && it.positionMs < RESTART_THRESHOLD_MS)
+        }
+        var changed = first?.takeIf { it.trackKey != before.trackKey }
         if (changed == null) {
-            // The player restarted the song instead of going back: press again.
-            VibeDiagnostics.log("player", "Previous: same track after first press, pressing again")
+            VibeDiagnostics.log("player", "Previous: song restarted instead of going back, pressing again")
             send(controller, PlaybackState.ACTION_SKIP_TO_PREVIOUS, KeyEvent.KEYCODE_MEDIA_PREVIOUS, previous)
             changed = awaitChange { it.trackKey != before.trackKey }
         }

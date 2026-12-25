@@ -12,5 +12,5 @@ for f in app/build/outputs/androidTest-results/connected/debug/*.xml app/build/o
 done
 echo "==================== Crashes in logcat ===================="
 adb logcat -d -b crash || true
-adb logcat -d | grep -E "AndroidRuntime|FATAL|com.vibe" | tail -200 || true
+adb logcat -d | grep -E "AndroidRuntime|FATAL|com.vibe|System.out" | tail -400 || true
 exit $status

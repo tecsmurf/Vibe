@@ -85,7 +85,8 @@ class OverlayOnDeviceTest {
             device.pressHome()
             val orb = device.wait(Until.findObject(By.desc(ORB_DESCRIPTION)), 10_000)!!
             val start = orb.visibleCenter
-            device.drag(start.x, start.y, device.displayWidth / 2, device.displayHeight / 2, 30)
+            // A quick swipe moves it; press-and-hold opens the controls instead.
+            device.swipe(start.x, start.y, device.displayWidth / 2, device.displayHeight / 2, 40)
             Thread.sleep(1_500) // snap-to-edge animation
             val end = device.findObject(By.desc(ORB_DESCRIPTION))!!.visibleCenter
             assertTrue("orb didn't move vertically: $start -> $end", kotlin.math.abs(end.y - start.y) > 50)
