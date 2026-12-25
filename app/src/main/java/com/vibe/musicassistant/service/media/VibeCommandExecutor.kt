@@ -12,6 +12,7 @@ import com.vibe.musicassistant.domain.model.MediaInfo
 import com.vibe.musicassistant.domain.model.VoiceCommand
 import com.vibe.musicassistant.domain.model.VoiceStatus
 import com.vibe.musicassistant.service.VibeDiagnostics
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -114,7 +115,7 @@ class VibeCommandExecutor(
         var target = (now + delta).coerceAtLeast(0L)
         if (before.durationMs > 0) target = target.coerceAtMost(before.durationMs - 1_000)
         controller.transportControls.seekTo(target)
-        val moved = awaitChange { kotlin.math.abs(it.positionMs - target) < 4_000 }
+        val moved = awaitChange(fresh = true) { kotlin.math.abs(it.positionMs - target) < 4_000 }
         return if (moved != null) VoiceStatus.Success(command.label)
         else VoiceStatus.Unconfirmed("Asked ${before.appName} to seek, but it didn't confirm")
     }
@@ -131,25 +132,32 @@ class VibeCommandExecutor(
         val position = state?.let(VibeMediaRepository::currentPosition) ?: 0L
         val canSeek = ((state?.actions ?: 0L) and PlaybackState.ACTION_SEEK_TO) != 0L
         val previous: (MediaController.TransportControls) -> Unit = { it.skipToPrevious() }
-
-        if (position > RESTART_THRESHOLD_MS && canSeek) {
-            VibeDiagnostics.log("player", "Previous: rewinding from ${position / 1000}s first")
+        fun pressPrevious() =
+            send(controller, PlaybackState.ACTION_SKIP_TO_PREVIOUS, KeyEvent.KEYCODE_MEDIA_PREVIOUS, previous)
+        suspend fun rewind() {
             controller.transportControls.seekTo(0)
-            awaitChange(REWIND_WAIT_MS) { it.positionMs < RESTART_THRESHOLD_MS }
+            awaitChange(REWIND_WAIT_MS, fresh = true) { it.positionMs < RESTART_THRESHOLD_MS }
         }
+
         val rewound = position > RESTART_THRESHOLD_MS && canSeek
-        send(controller, PlaybackState.ACTION_SKIP_TO_PREVIOUS, KeyEvent.KEYCODE_MEDIA_PREVIOUS, previous)
+        if (rewound) {
+            VibeDiagnostics.log("player", "Previous: rewinding from ${position / 1000}s first")
+            rewind()
+        }
+        pressPrevious()
         // Either the track changes, or (if the player only restarted the song) the position
-        // jumps back to the start. React to a restart at once: waiting longer would let the
+        // jumps back to the start. React to a restart quickly: waiting longer would let the
         // song play past the player's own "restart" threshold again.
-        val first = awaitChange {
-            it.trackKey != before.trackKey ||
-                (!rewound && position > RESTART_THRESHOLD_MS && it.positionMs < RESTART_THRESHOLD_MS)
+        val watchRestart = !rewound && position > RESTART_THRESHOLD_MS
+        val first = awaitChange(fresh = true) {
+            it.trackKey != before.trackKey || (watchRestart && it.positionMs < RESTART_THRESHOLD_MS)
         }
         var changed = first?.takeIf { it.trackKey != before.trackKey }
+            ?: first?.let { awaitChange(SETTLE_MS) { it.trackKey != before.trackKey } }
         if (changed == null) {
-            VibeDiagnostics.log("player", "Previous: song restarted instead of going back, pressing again")
-            send(controller, PlaybackState.ACTION_SKIP_TO_PREVIOUS, KeyEvent.KEYCODE_MEDIA_PREVIOUS, previous)
+            VibeDiagnostics.log("player", "Previous: still the same song, pressing again")
+            if (canSeek) rewind()
+            pressPrevious()
             changed = awaitChange { it.trackKey != before.trackKey }
         }
         return if (changed != null) VoiceStatus.Success(listOfNotNull("Previous track", changed.title).joinToString(" · "))
@@ -234,12 +242,18 @@ class VibeCommandExecutor(
         }
     }
 
+    /**
+     * Waits for the player to report a state matching [predicate]. With [fresh], the
+     * snapshot already held is skipped: its position may be minutes old. Commands run on
+     * the main thread, so no update can slip in between sending and subscribing here.
+     */
     private suspend fun awaitChange(
         timeoutMs: Long = VERIFY_TIMEOUT_MS,
+        fresh: Boolean = false,
         predicate: (MediaInfo) -> Boolean,
     ): MediaInfo? =
         withTimeoutOrNull(timeoutMs) {
-            media.current.filterNotNull().first(predicate)
+            media.current.drop(if (fresh) 1 else 0).filterNotNull().first(predicate)
         }
 
     companion object {
@@ -247,6 +261,7 @@ class VibeCommandExecutor(
         private const val SEEK_MS = 15_000L
         private const val RESTART_THRESHOLD_MS = 2_500L
         private const val REWIND_WAIT_MS = 1_500L
+        private const val SETTLE_MS = 700L
         private const val SEARCH_WAIT_MS = 8_000L
         private const val MAX_QUERY = 120
         private val PREFERRED_PLAYERS = listOf(

@@ -80,6 +80,16 @@ class VoiceCommandsOnDeviceTest {
         assertEquals("Track A", player.title)
     }
 
+    @Test fun previousSongWhenPlayerLastReportedLongAgo() {
+        // Like Spotify: the last state update was at 0:01 and the song has played on since.
+        newPlayer(seek = false)
+        player.setPositionNow(1_000)
+        Thread.sleep(6_000)
+        val status = say("previous song")
+        assertTrue("$status ${player.events}", status is VoiceStatus.Success)
+        assertEquals("Track A", player.title)
+    }
+
     @Test fun playSpecificSong() {
         val status = say("play Kesariya")
         assertTrue("$status ${player.events}", status is VoiceStatus.Success)
