@@ -13,3 +13,4 @@
 *.aab
 *.jks
 *.keystore
+app/src/androidTest/assets/wake/

@@ -15,8 +15,14 @@ android {
         versionCode = 3
         versionName = "1.1.0"
 
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
         // Phones only: keeps the APK small (Vosk ships native code per CPU type).
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        // CI's emulator tests add x86_64 with -Pvibe.emulator=true.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            if (project.hasProperty("vibe.emulator")) abiFilters += "x86_64"
+        }
     }
 
     // Release signing comes from CI secrets (never committed). Without them, release
@@ -83,4 +89,12 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     testImplementation(libs.junit)
+
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.uiautomator)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

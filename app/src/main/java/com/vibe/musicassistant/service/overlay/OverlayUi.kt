@@ -35,6 +35,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vibe.musicassistant.R
@@ -62,14 +67,28 @@ fun VoiceStatus.toOrbState(): OrbState = when (this) {
     is VoiceStatus.Error -> OrbState.ERROR
 }
 
-/** The floating orb itself. Touch handling lives in the service (it moves the window). */
+const val ORB_DESCRIPTION = "VIBE orb. Tap to speak, long press for controls."
+
+/**
+ * The floating orb itself. Touch handling lives in the service (it moves the window); the
+ * semantics actions let TalkBack and Switch Access tap and long-press it too.
+ */
 @Composable
-fun OverlayOrb(status: VoiceStatus) {
-    VibeOrb(
-        state = status.toOrbState(),
-        diameter = OVERLAY_ORB_DP.dp,
-        canvasScale = OVERLAY_ORB_CANVAS_SCALE,
-    )
+fun OverlayOrb(status: VoiceStatus, onTap: () -> Unit, onLongPress: () -> Unit) {
+    Box(
+        Modifier.semantics {
+            contentDescription = ORB_DESCRIPTION
+            role = Role.Button
+            onClick(label = "Speak a command") { onTap(); true }
+            onLongClick(label = "Open music controls") { onLongPress(); true }
+        },
+    ) {
+        VibeOrb(
+            state = status.toOrbState(),
+            diameter = OVERLAY_ORB_DP.dp,
+            canvasScale = OVERLAY_ORB_CANVAS_SCALE,
+        )
+    }
 }
 
 private val PanelShape = RoundedCornerShape(28.dp)

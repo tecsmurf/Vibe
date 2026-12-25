@@ -103,6 +103,7 @@ class VibeOverlayService : LifecycleService(), SavedStateRegistryOwner {
     private var wakeEngine: VibeWakeWordEngine? = null
     private var wakeLoading = false
     private var wakeResumeJob: Job? = null
+    private var wakeRetries = 0
 
     override fun onCreate() {
         savedStateController.performRestore(null)
@@ -290,9 +291,8 @@ class VibeOverlayService : LifecycleService(), SavedStateRegistryOwner {
         }
         val view = composeView {
             val status by VibeRuntime.voiceStatus.collectAsStateWithLifecycle()
-            OverlayOrb(status)
+            OverlayOrb(status, onTap = ::onOrbTap, onLongPress = ::openPanel)
         }
-        view.contentDescription = "VIBE orb. Tap to speak, long press for controls."
         attachTouchHandling(view)
         orbView = view
         windowManager.addView(view, orbParams)
@@ -571,10 +571,31 @@ class VibeOverlayService : LifecycleService(), SavedStateRegistryOwner {
                 return@launch
             }
             if (settings.wakeWordEnabled && !voice.isActive) {
-                val started = engine.start(::onWakeWord)
-                VibeDiagnostics.log("wake", if (started) "Listening for \"Hey VIBE\"" else "Couldn't open the microphone for Hey VIBE")
-                if (started) refreshNotification()
+                val started = engine.start(::onWakeWord, onFailure = ::retryWakeWord)
+                VibeDiagnostics.log("wake", if (started) "Listening for \"Hey VIBE\"" else "Microphone busy for Hey VIBE, will retry")
+                if (started) {
+                    wakeRetries = 0
+                    refreshNotification()
+                } else {
+                    retryWakeWord()
+                }
             }
+        }
+    }
+
+    /** The mic can be briefly held by the speech recogniser or another app: try again with backoff. */
+    private fun retryWakeWord() {
+        refreshNotification()
+        if (wakeRetries >= MAX_WAKE_RETRIES) {
+            VibeDiagnostics.log("wake", "Gave up opening the microphone for Hey VIBE")
+            return
+        }
+        val wait = 2_000L * (1 shl wakeRetries.coerceAtMost(4))
+        wakeRetries++
+        wakeResumeJob?.cancel()
+        wakeResumeJob = lifecycleScope.launch {
+            delay(wait)
+            updateWakeWord()
         }
     }
 
@@ -664,6 +685,7 @@ class VibeOverlayService : LifecycleService(), SavedStateRegistryOwner {
     companion object {
         private const val CHANNEL_ID = "vibe_assistant"
         private const val NOTIFICATION_ID = 42
+        private const val MAX_WAKE_RETRIES = 8
         const val ACTION_STOP = "com.vibe.musicassistant.STOP"
         const val ACTION_SHOW_ORB = "com.vibe.musicassistant.SHOW_ORB"
         const val ACTION_RESET_POSITION = "com.vibe.musicassistant.RESET_POSITION"

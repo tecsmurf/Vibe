@@ -82,20 +82,7 @@ class VibeCommandExecutor(
                 else VoiceStatus.Unconfirmed("Sent \"Next track\" to $app, but it didn't confirm")
             }
 
-            VoiceCommand.PREVIOUS_TRACK -> {
-                // Most players (Spotify, YouTube Music) restart the current song on the first
-                // "previous" if it has played for a few seconds. Press again to really go back.
-                val previous: (MediaController.TransportControls) -> Unit = { it.skipToPrevious() }
-                send(controller, PlaybackState.ACTION_SKIP_TO_PREVIOUS, KeyEvent.KEYCODE_MEDIA_PREVIOUS, previous)
-                var changed = awaitChange(FIRST_PREVIOUS_WAIT_MS) { it.trackKey != before.trackKey }
-                VibeDiagnostics.log("player", "Previous #1 -> ${if (changed != null) "track changed" else "same track (restart?)"}")
-                if (changed == null) {
-                    send(controller, PlaybackState.ACTION_SKIP_TO_PREVIOUS, KeyEvent.KEYCODE_MEDIA_PREVIOUS, previous)
-                    changed = awaitChange { it.trackKey != before.trackKey }
-                }
-                if (changed != null) VoiceStatus.Success(listOfNotNull("Previous track", changed.title).joinToString(" · "))
-                else VoiceStatus.Unconfirmed("$app restarted the song but didn't go back. It may be the first song in the queue.")
-            }
+            VoiceCommand.PREVIOUS_TRACK -> previousTrack(controller, before)
 
             VoiceCommand.PLAY -> {
                 if (before.isPlaying) return VoiceStatus.Success("Already playing on $app")
@@ -133,49 +120,91 @@ class VibeCommandExecutor(
     }
 
     /**
-     * Plays a specific song. Uses the session's play-from-search when the player offers it;
-     * otherwise sends the standard "play from search" request to that player (or to an
-     * installed Spotify / YouTube Music). The query only ever goes to a music player.
+     * Most players (Spotify, YouTube Music) restart the current song on "previous" once it
+     * has played for a few seconds. So VIBE first rewinds to 0:00 and then presses previous,
+     * which reliably lands on the earlier track. If the player still only restarted the
+     * song, it presses once more.
+     */
+    private suspend fun previousTrack(controller: MediaController, before: MediaInfo): VoiceStatus {
+        val app = before.appName
+        val state = controller.playbackState
+        val position = state?.let(VibeMediaRepository::currentPosition) ?: 0L
+        val canSeek = ((state?.actions ?: 0L) and PlaybackState.ACTION_SEEK_TO) != 0L
+        val previous: (MediaController.TransportControls) -> Unit = { it.skipToPrevious() }
+
+        if (position > RESTART_THRESHOLD_MS && canSeek) {
+            VibeDiagnostics.log("player", "Previous: rewinding from ${position / 1000}s first")
+            controller.transportControls.seekTo(0)
+            awaitChange(REWIND_WAIT_MS) { it.positionMs < RESTART_THRESHOLD_MS }
+        }
+        send(controller, PlaybackState.ACTION_SKIP_TO_PREVIOUS, KeyEvent.KEYCODE_MEDIA_PREVIOUS, previous)
+        var changed = awaitChange { it.trackKey != before.trackKey }
+        if (changed == null) {
+            // The player restarted the song instead of going back: press again.
+            VibeDiagnostics.log("player", "Previous: same track after first press, pressing again")
+            send(controller, PlaybackState.ACTION_SKIP_TO_PREVIOUS, KeyEvent.KEYCODE_MEDIA_PREVIOUS, previous)
+            changed = awaitChange { it.trackKey != before.trackKey }
+        }
+        return if (changed != null) VoiceStatus.Success(listOfNotNull("Previous track", changed.title).joinToString(" · "))
+        else VoiceStatus.Unconfirmed("$app didn't go back. This may be the first song in the queue.")
+    }
+
+    /**
+     * Plays a specific song. Prefers Android's standard "play from search" request (what
+     * Google Assistant uses), sent only to the current player or an installed music app:
+     * Spotify and YouTube Music open and play the top result. Falls back to the media
+     * session's play-from-search for players that only support that.
      */
     private suspend fun playSearch(query: String): VoiceStatus {
         media.refresh()
         val controller = media.activeController()
         val before = media.current.value
         val actions = controller?.playbackState?.actions ?: 0L
-
+        val sessionSearch = controller != null && (actions and PlaybackState.ACTION_PLAY_FROM_SEARCH) != 0L
         VibeDiagnostics.log(
             "search",
             "player=${controller?.packageName ?: "none"} actions=${VibeDiagnostics.describeActions(actions)}",
         )
-        if (controller != null && (actions and PlaybackState.ACTION_PLAY_FROM_SEARCH) != 0L) {
-            VibeDiagnostics.log("search", "Using session playFromSearch")
-            controller.transportControls.playFromSearch(query, Bundle())
-            val started = awaitChange(SEARCH_WAIT_MS) { it.isPlaying && it.trackKey != before?.trackKey }
-            return if (started != null) VoiceStatus.Success("Playing ${started.title ?: query}")
-            else VoiceStatus.Unconfirmed("Asked ${before?.appName ?: "the player"} to play \"$query\"")
-        }
 
-        val target = listOfNotNull(controller?.packageName) + PREFERRED_PLAYERS
-        val intent = target.firstNotNullOfOrNull { pkg ->
-            Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
-                .setPackage(pkg)
-                .putExtra(SearchManager.QUERY, query)
-                .putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .takeIf { it.resolveActivity(appContext.packageManager) != null }
-        } ?: return VoiceStatus.Error("Your music app doesn't support playing a song by name. Try Spotify or YouTube Music.")
-
-        val appName = media.appLabel(intent.`package` ?: "")
-        VibeDiagnostics.log("search", "Using play-from-search intent -> ${intent.`package`}")
-        try {
-            appContext.startActivity(intent)
-        } catch (e: Exception) {
-            return VoiceStatus.Error("Couldn't open $appName to play \"$query\"")
+        val route = choosePlaySearchRoute(
+            currentPlayer = controller?.packageName,
+            sessionSupportsSearch = sessionSearch,
+            installedPlayers = PREFERRED_PLAYERS,
+            canHandleIntent = { pkg -> searchIntent(pkg, query).resolveActivity(appContext.packageManager) != null },
+        )
+        VibeDiagnostics.log("search", "Route: $route")
+        when (route) {
+            is PlaySearchRoute.Intent -> {
+                val appName = media.appLabel(route.packageName)
+                try {
+                    appContext.startActivity(searchIntent(route.packageName, query))
+                } catch (e: Exception) {
+                    VibeDiagnostics.log("search", "Intent failed: ${e.javaClass.simpleName} ${e.message}")
+                    if (!sessionSearch) return VoiceStatus.Error("Couldn't open $appName to play \"$query\"")
+                    controller!!.transportControls.playFromSearch(query, Bundle())
+                }
+                val started = awaitChange(SEARCH_WAIT_MS) { it.isPlaying && it.trackKey != before?.trackKey }
+                return if (started != null) VoiceStatus.Success("Playing ${started.title ?: query}")
+                else VoiceStatus.Unconfirmed("Opened $appName for \"$query\"")
+            }
+            PlaySearchRoute.Session -> {
+                controller!!.transportControls.playFromSearch(query, Bundle())
+                val started = awaitChange(SEARCH_WAIT_MS) { it.isPlaying && it.trackKey != before?.trackKey }
+                return if (started != null) VoiceStatus.Success("Playing ${started.title ?: query}")
+                else VoiceStatus.Unconfirmed("Asked ${before?.appName ?: "the player"} to play \"$query\", but it didn't start")
+            }
+            PlaySearchRoute.None -> return VoiceStatus.Error(
+                "Your music app can't play a song by name. Spotify and YouTube Music can.",
+            )
         }
-        val started = awaitChange(SEARCH_WAIT_MS) { it.isPlaying && it.trackKey != before?.trackKey }
-        return if (started != null) VoiceStatus.Success("Playing ${started.title ?: query}")
-        else VoiceStatus.Unconfirmed("Opened $appName for \"$query\"")
     }
+
+    private fun searchIntent(packageName: String, query: String): Intent =
+        Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
+            .setPackage(packageName)
+            .putExtra(SearchManager.QUERY, query)
+            .putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     /**
      * Uses the session's transport control when it advertises [action]; otherwise falls back
@@ -206,13 +235,14 @@ class VibeCommandExecutor(
             media.current.filterNotNull().first(predicate)
         }
 
-    private companion object {
-        const val VERIFY_TIMEOUT_MS = 3_000L
-        const val SEEK_MS = 15_000L
-        const val FIRST_PREVIOUS_WAIT_MS = 1_500L
-        const val SEARCH_WAIT_MS = 8_000L
-        const val MAX_QUERY = 120
-        val PREFERRED_PLAYERS = listOf(
+    companion object {
+        private const val VERIFY_TIMEOUT_MS = 3_000L
+        private const val SEEK_MS = 15_000L
+        private const val RESTART_THRESHOLD_MS = 2_500L
+        private const val REWIND_WAIT_MS = 1_500L
+        private const val SEARCH_WAIT_MS = 8_000L
+        private const val MAX_QUERY = 120
+        private val PREFERRED_PLAYERS = listOf(
             "com.spotify.music",
             "com.google.android.apps.youtube.music",
             "com.jio.media.jiobeats",

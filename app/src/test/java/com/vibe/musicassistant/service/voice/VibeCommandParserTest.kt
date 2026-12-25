@@ -83,6 +83,31 @@ class VibeSearchParserTest {
         assertEquals(PLAY, query("play it again")?.command)
     }
 
+    @Test fun songTitlesWithCommandWordsStillSearch() {
+        assertEquals("stop and stare", query("play Stop and Stare")?.query)
+        assertEquals("next to me", query("play Next to Me")?.query)
+        assertEquals("back in black", query("play back in black")?.query)
+        assertEquals("one direction", query("play one direction")?.query)
+        assertEquals("hold on", query("play Hold On")?.query)
+        assertEquals("kesariya", query("play kesariya on spotify")?.query)
+        assertEquals("kesariya", query("play kesariya on youtube music")?.query)
+        assertEquals("tum hi ho", query("tum hi ho spotify pe chalao")?.query)
+    }
+
+    @Test fun previousInEveryForm() {
+        for (p in listOf(
+            "previous song", "Previous song.", "play the previous song", "play previous track", "go back",
+            "skip back", "skip to the previous song", "play the last song", "last song", "the song before",
+            "previous song play karo", "pichla gaana", "pichhle gaane pe jao", "peechle wala gaana chalao",
+            "पिछला गाना चलाओ", "hey vibe previous", "back",
+        )) assertEquals("\"$p\"", PREVIOUS_TRACK, query(p)?.command)
+    }
+
+    @Test fun nextIsNotConfusedWithSearch() {
+        for (p in listOf("play the next one", "next song please", "skip", "agla gaana bajao", "play next"))
+            assertEquals("\"$p\"", NEXT_TRACK, query(p)?.command)
+    }
+
     @Test fun wakePhraseDetection() {
         assertEquals(true, com.vibe.musicassistant.service.voice.VibeWakeWordEngine.isWakePhrase("hey vibe"))
         assertEquals(true, com.vibe.musicassistant.service.voice.VibeWakeWordEngine.isWakePhrase("hello vibe"))

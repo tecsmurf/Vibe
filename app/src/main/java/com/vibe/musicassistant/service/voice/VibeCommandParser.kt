@@ -53,14 +53,24 @@ object VibeCommandParser {
             else -> return null
         }
         val restRoman = rest.map { DEVANAGARI_WORDS[it] ?: it }
-        if (restRoman.any { it in COMMAND_WORDS }) return null
-        if (restRoman.all { it in FILLER }) return null
+        // "play next song", "agla gaana chalao": a control command, not a song name.
+        // "play Stop and Stare" still searches, because "and stare" isn't a command word.
+        val content = restRoman.filter { it !in FILLER }
+        if (content.isEmpty()) return null
+        if (content.all { it in COMMAND_WORDS }) return null
 
         // Trim filler from both ends: "the song kesariya" -> "kesariya".
         var start = 0
         var end = rest.size
         while (start < end && restRoman[start] in EDGE_FILLER) start++
-        while (end > start && restRoman[end - 1] in EDGE_FILLER) end--
+        // "... Spotify pe" (Hindi word order).
+        if (end - start >= 2 && restRoman[end - 1] in APP_PREPOSITIONS && restRoman[end - 2] in APP_NAMES) end -= 2
+        while (end > start && restRoman[end - 1] in EDGE_FILLER) {
+            // "... on Spotify" / "... YouTube pe": drop the app name and the word before it.
+            val app = restRoman[end - 1] in APP_NAMES
+            end--
+            if (app && end > start && restRoman[end - 1] in APP_PREPOSITIONS) end--
+        }
         val query = rest.subList(start, end).joinToString(" ").trim()
         return query.ifBlank { null }
     }
@@ -90,11 +100,12 @@ object VibeCommandParser {
         return when {
             phrase("fast forward", "skip ahead", "aage badhao", "aage karo", "go forward") ||
                 has("forward") -> VoiceCommand.SEEK_FORWARD
-            has("next", "skip", "agla", "agle", "agli", "aglaa", "change", "doosra", "dusra",
-                "dusri", "doosri") -> VoiceCommand.NEXT_TRACK
             has("previous", "prev", "pichla", "pichle", "pichli", "pichhla", "pichhle", "pichhli",
                 "picchla", "picchle", "pichala", "peechla", "peechle", "piche", "previos", "privious",
-                "back", "wapas", "vapas") || phrase("last song", "last track") -> VoiceCommand.PREVIOUS_TRACK
+                "back", "wapas", "vapas") || phrase("last song", "last track", "song before") ->
+                VoiceCommand.PREVIOUS_TRACK
+            has("next", "skip", "agla", "agle", "agli", "aglaa", "change", "doosra", "dusra",
+                "dusri", "doosri") -> VoiceCommand.NEXT_TRACK
             has("rewind", "peeche") -> VoiceCommand.SEEK_BACKWARD
             has("pause", "stop", "band", "bandh", "ruko", "roko", "rok", "ruk", "bas", "chup",
                 "mute", "silence", "hold") -> VoiceCommand.PAUSE
@@ -109,16 +120,20 @@ object VibeCommandParser {
     )
     private val TRAILING_AUX = setOf("karo", "kar", "do", "dena", "de", "na", "please", "now", "abhi", "zara", "jara")
     private val COMMAND_WORDS = setOf(
-        "next", "previous", "prev", "agla", "agle", "agli", "pichla", "pichle", "pichli", "picchla", "pichhla",
-        "volume", "awaaz", "skip", "forward", "rewind", "pause", "stop", "band", "bandh",
+        "next", "previous", "prev", "agla", "agle", "agli", "aglaa", "pichla", "pichle", "pichli", "picchla",
+        "picchle", "pichhla", "pichhle", "pichhli", "pichala", "peechla", "peechle", "last", "back", "one",
+        "volume", "awaaz", "up", "down", "skip", "forward", "rewind", "pause", "stop", "band", "bandh", "resume",
+        "dusra", "doosra", "dusri", "doosri",
     )
     private val EDGE_FILLER = setOf(
         "the", "a", "song", "songs", "gaana", "gaane", "gana", "gane", "geet", "track", "music", "ke", "ka", "ki",
-        "wala", "wale", "wali", "mera", "mere", "my", "on", "spotify", "youtube",
+        "wala", "wale", "wali", "mera", "mere", "my", "spotify", "youtube", "saavn", "jiosaavn", "wynk",
     )
+    private val APP_NAMES = setOf("spotify", "youtube", "saavn", "jiosaavn", "wynk")
+    private val APP_PREPOSITIONS = setOf("on", "in", "pe", "par", "from")
     private val FILLER = EDGE_FILLER + setOf(
         "some", "something", "it", "again", "me", "koi", "ek", "sa", "bhi", "phir", "fir", "se", "wapas", "now",
-        "abhi", "please", "this", "that", "yeh", "ye", "woh", "wo", "kuch", "acha", "accha", "achha", "nice",
+        "abhi", "please", "this", "that", "on", "yeh", "ye", "woh", "wo", "kuch", "acha", "accha", "achha", "nice",
     )
 
     internal fun normalize(text: String): String {

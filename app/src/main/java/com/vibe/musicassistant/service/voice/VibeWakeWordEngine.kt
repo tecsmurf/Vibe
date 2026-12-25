@@ -31,7 +31,8 @@ class VibeWakeWordEngine(private val modelPath: String) {
         false
     }
 
-    fun start(onWake: () -> Unit): Boolean {
+    /** [onFailure] runs on the main thread if the microphone stops with an error later. */
+    fun start(onWake: () -> Unit, onFailure: () -> Unit = {}): Boolean {
         val m = model ?: return false
         stop()
         triggered = false
@@ -46,7 +47,10 @@ class VibeWakeWordEngine(private val modelPath: String) {
                 override fun onFinalResult(hypothesis: String?) = check(hypothesis, "text", onWake)
                 override fun onError(exception: Exception?) {
                     VibeDiagnostics.log("wake", "Audio error: ${exception?.message}")
-                    handler.post { stop() }
+                    handler.post {
+                        stop()
+                        onFailure()
+                    }
                 }
                 override fun onTimeout() = Unit
             })
@@ -87,8 +91,8 @@ class VibeWakeWordEngine(private val modelPath: String) {
     }
 
     companion object {
-        private const val SAMPLE_RATE = 16_000f
-        private const val GRAMMAR =
+        internal const val SAMPLE_RATE = 16_000f
+        internal const val GRAMMAR =
             "[\"hey vibe\", \"hello vibe\", \"hi vibe\", \"okay vibe\", \"hey vibes\", \"[unk]\"]"
         private val WAKE = Regex("\\b(hey|hello|hi|okay|ok)\\s+vibes?\\b")
 
