@@ -86,10 +86,12 @@ class OverlayOnDeviceTest {
             val orb = device.wait(Until.findObject(By.desc(ORB_DESCRIPTION)), 10_000)!!
             val start = orb.visibleCenter
             // A quick swipe moves it; press-and-hold opens the controls instead.
-            device.swipe(start.x, start.y, device.displayWidth / 2, device.displayHeight / 2, 40)
+            val targetY = if (start.y < device.displayHeight / 2) device.displayHeight * 3 / 4 else device.displayHeight / 4
+            device.swipe(start.x, start.y, device.displayWidth / 2, targetY, 40)
             Thread.sleep(1_500) // snap-to-edge animation
             val end = device.findObject(By.desc(ORB_DESCRIPTION))!!.visibleCenter
-            assertTrue("orb didn't move vertically: $start -> $end", kotlin.math.abs(end.y - start.y) > 50)
+            assertTrue("orb didn't follow the finger: $start -> $end (target y $targetY)", kotlin.math.abs(end.y - targetY) < device.displayHeight / 10)
+            assertTrue("orb didn't snap to an edge: $end", end.x < device.displayWidth / 4 || end.x > device.displayWidth * 3 / 4)
             assertEquals(VoiceStatus.Idle, VibeRuntime.voiceStatus.value)
         }
     }

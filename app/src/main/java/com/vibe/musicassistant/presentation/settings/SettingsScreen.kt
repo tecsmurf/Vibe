@@ -135,7 +135,7 @@ fun SettingsScreen(
                     onSelect = onVoiceLanguage,
                 )
                 Spacer(Modifier.height(VibeSpacing.md))
-                SettingBody("Try: next song · previous song · pause · play · volume up/down · skip ahead · rewind · agla gaana · pichla gaana · gaana band karo · music chalao · volume badhao · volume kam karo")
+                SettingBody("Try: next song · previous song · play Kesariya · play Shape of You on Spotify · pause · play · volume up/down · skip ahead · rewind · agla gaana · pichla gaana · tum hi ho chalao · gaana band karo · volume badhao · volume kam karo")
             }
 
             GlassCard {
@@ -157,7 +157,7 @@ fun SettingsScreen(
             GlassCard {
                 SectionLabel("Privacy")
                 Spacer(Modifier.height(VibeSpacing.sm))
-                PrivacyPoint("The microphone turns on only after you tap the orb, and stops after your command.")
+                PrivacyPoint("The microphone turns on when you tap the orb and stops after your command. If you turn on \"Hey VIBE\", it also listens for that phrase, on this phone only, while VIBE is on.")
                 PrivacyPoint("VIBE never records or saves audio.")
                 PrivacyPoint("No account, no servers, no tracking. Settings stay on this phone.")
                 PrivacyPoint("Notification access is used only to find and control the music player. VIBE ignores your notifications.")
